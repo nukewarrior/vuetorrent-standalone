@@ -1,22 +1,14 @@
-# VueTorrent Standalone
+<div align="center">
+  <h1>VueTorrent Standalone</h1>
+  <p>Run VueTorrent on a separate port with Docker and keep the built-in qBittorrent WebUI available.</p>
+  <p><a href="#quick-start">Quick start</a> · <a href="#configuration">Configuration</a> · <a href="#troubleshooting">Troubleshooting</a> · <a href="https://hub.docker.com/r/nukecat/vuetorrent-standalone">Docker Hub</a> · <a href="README.md">中文</a></p>
+</div>
 
-[中文](README.md)
-
-Serve [VueTorrent](https://github.com/VueTorrent/VueTorrent) independently with Nginx and reverse-proxy Web API requests to an existing qBittorrent instance. This lets you use VueTorrent on a separate port without replacing qBittorrent's built-in WebUI.
-
-| Item | Description |
-| --- | --- |
-| Docker image | [`nukecat/vuetorrent-standalone`](https://hub.docker.com/r/nukecat/vuetorrent-standalone) |
-| Architectures | `linux/amd64`, `linux/arm64` |
-| Container port | `80` |
-| Upstream project | [VueTorrent/VueTorrent](https://github.com/VueTorrent/VueTorrent) |
-| License | [GNU GPL v3](LICENSE) |
+The image bundles Nginx and an [official VueTorrent release](https://github.com/VueTorrent/VueTorrent/releases). You need an existing qBittorrent instance. Both interfaces manage the same torrents.
 
 ## Quick start
 
-Before starting, make sure the qBittorrent WebUI is enabled and reachable from this container.
-
-The following command publishes VueTorrent on port `8888` of the Docker host. Replace the example `QB_HOST` address with the address of your qBittorrent instance before running it.
+Enable the qBittorrent WebUI and make sure the container can reach it. This example assumes the WebUI is at `http://192.168.1.100:8080`. Adjust `QB_HOST` and `QB_PORT` to match your setup.
 
 ```bash
 docker run -d \
@@ -28,206 +20,86 @@ docker run -d \
   nukecat/vuetorrent-standalone:latest
 ```
 
-After the container starts, open <http://localhost:8888> and sign in with your qBittorrent username and password.
+Open <http://localhost:8888> on the Docker host. From another device, replace `localhost` with the IP address or domain name of the Docker host. Sign in with your qBittorrent credentials and check that you see the same torrents as in the built-in WebUI.
 
-> `QB_HOST` must be reachable from inside the container. Do not use `localhost` or `127.0.0.1` unless qBittorrent and Nginx are actually running in the same container.
-
-## Overview
-
-qBittorrent can directly enable only one WebUI at a time. This project places the VueTorrent static files in a separate Nginx container and proxies `/api` requests, allowing VueTorrent and the native qBittorrent WebUI to remain available at the same time.
-
-This repository does not contain the VueTorrent source code and does not implement the qBittorrent API. The image is built from the official VueTorrent `vuetorrent.zip` release asset.
-
-### Features
-
-- Serve VueTorrent static assets independently.
-- Proxy `/api` requests to a configured qBittorrent WebUI.
-- Configure the qBittorrent host and port through environment variables.
-- Track VueTorrent GitHub Releases and publish Docker images automatically.
-- Publish multi-platform images for `linux/amd64` and `linux/arm64`.
-
-## Architecture
-
-```mermaid
-flowchart LR
-    Browser["Browser"] -->|"HTTP :8888"| Nginx["VueTorrent Standalone / Nginx :80"]
-    Nginx -->|"Static assets /"| Static["/vuetorrent/public"]
-    Nginx -->|"Reverse proxy /api"| QB["qBittorrent WebUI"]
-```
-
-Nginx handles requests as follows:
-
-| Request path | Behavior |
-| --- | --- |
-| `/` and other static assets | Serve files from `/vuetorrent/public/` |
-| `/api` | Proxy to `${QB_HOST}:${QB_PORT}` |
-
-The request body limit for `/api` is `20M`, as defined in the current [Nginx configuration](nginx.template).
-
-## Technology stack
-
-| Component | Purpose |
-| --- | --- |
-| VueTorrent | qBittorrent WebUI frontend distributed as an upstream release asset |
-| Nginx 1.25 | Static file server and API reverse proxy |
-| Docker Buildx | Multi-platform image builds and publishing |
-| GitHub Actions | Upstream release checks and automated image publishing |
-
-This project does not use a database, message queue, or other middleware.
+> **Access control** — Restrict access to trusted networks. For access from the Docker host only, use `-p 127.0.0.1:8888:80`.
 
 ## Configuration
 
-At container startup, `envsubst` writes the environment variables into Nginx's `default.conf`, after which Nginx is started.
+Both variables are required. The [startup command](Dockerfile) combines them into `${QB_HOST}:${QB_PORT}` and writes the result to the Nginx configuration.
 
-| Environment variable | Required | Example | Description |
-| --- | --- | --- | --- |
-| `QB_HOST` | Yes | `http://192.168.1.100` | qBittorrent WebUI scheme and hostname or IP address, without a port or trailing `/` |
-| `QB_PORT` | Yes | `8080` | qBittorrent WebUI listening port |
-
-`QB_HOST` can use either `http://` or `https://`. The final upstream address is generated in the following form:
-
-```text
-${QB_HOST}:${QB_PORT}
-```
-
-## Local build
-
-### Requirements
-
-- Docker with `docker build` support
-- `curl`
-- `unzip`
-- Access to GitHub Releases
-
-### 1. Download the VueTorrent release
-
-The following commands download `vuetorrent.zip` from the latest VueTorrent release and extract it into `vuetorrent/` at the repository root.
-
-```bash
-curl --fail --location \
-  --output vuetorrent.zip \
-  https://github.com/VueTorrent/VueTorrent/releases/latest/download/vuetorrent.zip
-unzip -q vuetorrent.zip
-test -d vuetorrent/public
-```
-
-The extracted directory is expected to have this structure:
-
-```text
-vuetorrent/
-├── version.txt
-└── public/
-    ├── index.html
-    └── assets/
-```
-
-### 2. Build the image
-
-After confirming that `vuetorrent/public` exists, build the local image from the repository root.
-
-```bash
-docker build -t vuetorrent-standalone:local .
-```
-
-### 3. Run the local image
-
-The following command starts the locally built image. Adjust the qBittorrent address for your environment.
-
-```bash
-docker run -d \
-  --name vuetorrent-local \
-  -p 8888:80 \
-  -e QB_HOST=http://192.168.1.100 \
-  -e QB_PORT=8080 \
-  vuetorrent-standalone:local
-```
-
-## Automated builds and publishing
-
-The [GitHub Actions workflow](.github/workflows/docker-release.yml) checks the latest VueTorrent release once a day and can also be run manually for a specific version.
-
-The publishing workflow:
-
-1. Resolves the requested or latest release from `VueTorrent/VueTorrent`.
-2. Locates the release asset named `vuetorrent.zip`.
-3. Checks whether the corresponding version tag already exists on Docker Hub.
-4. Downloads and extracts the release asset.
-5. Uses Buildx to build images for `linux/amd64` and `linux/arm64`.
-6. Pushes both the version tag and the `latest` tag.
-
-Manual workflow runs support the following inputs:
-
-| Input | Default | Description |
+| Variable | Example | What to enter |
 | --- | --- | --- |
-| `version` | Empty | VueTorrent release version, such as `v2.33.0` or `2.33.0`; an empty value selects the latest release |
-| `force` | `false` | Rebuild and push even if the version tag already exists on Docker Hub |
+| `QB_HOST` | `http://192.168.1.100` | Scheme (HTTP or HTTPS) and hostname or IP address. Omit the port, path, and trailing slash. |
+| `QB_PORT` | `8080` | Port the container uses to reach the qBittorrent WebUI. |
 
-> Every build that proceeds updates both the version tag and `latest`. Take care when backfilling an older version manually to avoid making `latest` point to an older release.
+Your browser connects to VueTorrent on port `8888`. If that port is taken, change the number on the left of `-p 8888:80` and update the browser URL. Leave `QB_PORT` unchanged.
 
-Multi-platform support applies only to images published or forcibly rebuilt after this build configuration was enabled. Check the Docker Hub manifest to determine whether an older tag includes an ARM64 variant.
+If both containers share a user-defined Docker network, you can use the service name. For example, if the service is named `qbittorrent` and its WebUI listens on port `8080` inside the container, set `QB_HOST=http://qbittorrent` and `QB_PORT=8080`. On the default bridge network, `localhost` refers to the VueTorrent container itself.
 
-## Project structure
+## Updating the image or changing settings
 
-```text
-.
-├── .github/
-│   └── workflows/
-│       └── docker-release.yml  # Checks releases and publishes Docker images
-├── .gitignore                  # Ignores local release assets and system files
-├── Dockerfile                  # Assembles the Nginx runtime image
-├── nginx.template              # Static file and /api reverse-proxy template
-├── README.md                   # Chinese documentation
-├── README_en.md                # English documentation
-└── LICENSE                     # GNU GPL v3
+Pull the new image, then stop and remove the VueTorrent container from the example. Recreate it with the [quick start](#quick-start) command, keeping your port mappings, network settings, and environment variables.
+
+```bash
+docker pull nukecat/vuetorrent-standalone:latest &&
+  docker stop vuetorrent &&
+  docker rm vuetorrent
 ```
 
-`vuetorrent/` and `vuetorrent.zip` are generated during local builds. They are ignored by Git and are not part of the repository source.
+If you only need to change environment variables, skip the pull and recreate the container with the new values. Running `docker restart` alone keeps the original values.
 
-## Deployment notes
+To pin a version, replace `latest` in both the pull and run commands with a [tag available on Docker Hub](https://hub.docker.com/r/nukecat/vuetorrent-standalone/tags). For example, upstream release `v2.33.0` maps to image tag `2.33.0`.
 
-- The image listens only on HTTP port `80`. When accessing it over an untrusted network, terminate HTTPS at an external reverse proxy or ingress.
-- The current template does not configure certificate verification for an HTTPS upstream. Review and extend the Nginx configuration for your certificate and network trust model before using `QB_HOST=https://...` in production.
-- Do not expose the qBittorrent administration interface directly to the public Internet. Use network access controls, strong credentials, and qBittorrent's own security settings.
-- This project does not automatically configure qBittorrent's Host Header, CSRF, or trusted reverse-proxy settings.
+## Request routing and security
+
+- Browsers connect over HTTP on container port `80`. Nginx serves the frontend from `/vuetorrent/public/` and forwards `/api` requests, including sign-ins and torrent operations, to the configured qBittorrent WebUI.
+- The [Nginx template](nginx.template) limits each API request body to `20M`. For torrent uploads, the limit applies to the entire request body, including form data.
+- When accessing VueTorrent over an untrusted network, configure HTTPS and access controls on an external reverse proxy or Ingress. Setting `QB_HOST=https://...` affects only the connection from Nginx to qBittorrent. The template leaves upstream certificate verification disabled.
+- The container prints the generated Nginx configuration to its logs at startup. Keep credentials out of `QB_HOST` and redact internal addresses before sharing logs.
 
 ## Troubleshooting
 
-### The page loads, but qBittorrent is unavailable
+### The page loads but the torrent list does not
 
-Check the following:
+Nginx serves the page directly. Run `docker logs vuetorrent` to check the generated `proxy_pass` address and look for upstream connection errors. Then check container networking, the WebUI listening port, and firewall rules.
 
-1. `QB_HOST` includes `http://` or `https://`.
-2. `QB_HOST` does not include a port or trailing `/`.
-3. `QB_PORT` matches the actual qBittorrent WebUI port.
-4. qBittorrent accepts connections from the container network.
-5. The container logs do not contain Nginx upstream connection errors.
+### Sign-in fails or the API returns 401
 
-View the container logs with:
+Verify your credentials in the built-in WebUI first. Then check the qBittorrent WebUI domain names, Host header validation, CSRF protection, and trusted reverse proxy settings. The image leaves these settings unchanged.
 
-```bash
-docker logs vuetorrent
-```
+## Building and publishing
 
-### Login or API requests return 401
+<details>
+<summary>Build the image locally</summary>
 
-qBittorrent performs Host Header and CSRF checks. This image only proxies `/api`; it does not automatically modify qBittorrent's security settings. Verify that qBittorrent's WebUI domain, CSRF, and reverse-proxy configuration match the address used to access VueTorrent.
-
-### Environment variable changes do not take effect
-
-The Nginx configuration is generated only when the container starts. Remove the existing container and recreate it with the new environment variables:
+Run these commands from the root of a clean checkout. You need Docker, curl, unzip, and access to GitHub Releases.
 
 ```bash
-docker rm -f vuetorrent
+curl --fail --location --output vuetorrent.zip \
+  https://github.com/VueTorrent/VueTorrent/releases/latest/download/vuetorrent.zip &&
+  unzip -q vuetorrent.zip &&
+  test -d vuetorrent/public &&
+  docker build -t vuetorrent-standalone:local .
 ```
 
-Then run the `docker run` command from the Quick start section again.
+The [Dockerfile](Dockerfile) uses `nginx:1.25` and copies the extracted `vuetorrent/` directory into the image. To try it, replace the image name at the end of the quick start command with `vuetorrent-standalone:local`.
 
-### Where is the API documentation?
+</details>
 
-This project does not define a business API, so it has no separate Swagger, OpenAPI, or similar documentation endpoint. `/api` is a reverse proxy for the qBittorrent Web API; its behavior and version are defined by the official qBittorrent documentation.
+<details>
+<summary>Automated publishing, supported architectures, and rebuilding older releases</summary>
+
+The [GitHub Actions workflow](.github/workflows/docker-release.yml) checks for the latest VueTorrent release every six hours. If `vuetorrent.zip` is still unavailable after retries, the scheduled run skips the build. By default, the workflow also skips builds for version tags that already exist on Docker Hub.
+
+For manual runs, set `version` to a release such as `v2.33.0` or `2.33.0`, or leave it blank for the latest release. Set `force` to `true` to rebuild an existing tag. It defaults to `false`.
+
+The workflow uses Buildx to publish images for `linux/amd64` and `linux/arm64`. Check the image manifest on Docker Hub for architectures available on older tags.
+
+> **Before publishing an older release** — Every successful push updates both the version tag and `latest`. Publishing an older release moves `latest` to that release.
+
+</details>
 
 ## License
 
-This project is licensed under the [GNU General Public License v3.0](LICENSE).
-
-VueTorrent and qBittorrent are maintained by their respective projects and remain subject to their own licenses.
+This project is licensed under the [GNU GPL v3.0](LICENSE). [VueTorrent](https://github.com/VueTorrent/VueTorrent) and [qBittorrent](https://github.com/qbittorrent/qBittorrent) are covered by their respective licenses.
